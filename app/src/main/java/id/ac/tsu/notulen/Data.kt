@@ -187,6 +187,21 @@ class Settings(ctx: Context) {
         get() = p.getFloat("threshold", 0.5f)
         set(v) = p.edit().putFloat("threshold", v).apply()
 
+    /** "rapat" (far-field, with AGC/noise suppression), "standar", "mentah" */
+    var micMode: String
+        get() = p.getString("mic", "rapat") ?: "rapat"
+        set(v) = p.edit().putString("mic", v).apply()
+
+    /** digital boost for quiet / distant voices before recognition */
+    var boost: Boolean
+        get() = p.getBoolean("boost", true)
+        set(v) = p.edit().putBoolean("boost", v).apply()
+
+    /** 0.2 (very sensitive, picks up soft voices) .. 0.6 (only clear voices) */
+    var vadThreshold: Float
+        get() = p.getFloat("vad", 0.35f)
+        set(v) = p.edit().putFloat("vad", v).apply()
+
     /** transcribe while recording */
     var liveEnabled: Boolean
         get() = p.getBoolean("live", true)
@@ -282,4 +297,53 @@ fun fmtTime(sec: Double): String {
     val s = sec.toLong()
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s % 3600) / 60, s % 60)
     else "%02d:%02d".format(s / 60, s % 60)
+}
+
+// ---------------------------------------------------------------- gain for distant voices
+
+object Gain {
+    private const val TARGET_RMS = 0.08f   // about -22 dBFS: a comfortable speech level for Whisper
+    private const val MAX_GAIN = 20f
+
+    /** Scales an utterance so soft or distant speakers reach a normal level (peak-limited). */
+    fun normalize(x: FloatArray): FloatArray {
+        if (x.isEmpty()) return x
+        // RMS over the louder half of 20 ms frames, so pauses inside the utterance don't count
+        val frame = 320
+        val energies = ArrayList<Float>()
+        var i = 0
+        while (i + frame <= x.size) {
+            var e = 0f
+            for (k in i until i + frame) e += x[k] * x[k]
+            energies += e / frame
+            i += frame
+        }
+        if (energies.isEmpty()) return x
+        energies.sortDescending()
+        val top = energies.take(maxOf(1, energies.size / 2))
+        val rms = kotlin.math.sqrt(top.average()).toFloat()
+        if (rms < 1e-5f) return x
+        var peak = 0f
+        for (v in x) { val a = kotlin.math.abs(v); if (a > peak) peak = a }
+        var g = (TARGET_RMS / rms).coerceIn(1f, MAX_GAIN)
+        if (peak * g > 0.98f) g = maxOf(1f, 0.98f / peak)
+        if (g <= 1.05f) return x
+        return FloatArray(x.size) { x[it] * g }
+    }
+}
+
+/** Slow automatic gain for the live voice detector, so soft voices still trigger it. */
+class SoftAgc(private val maxGain: Float = 8f) {
+    private var gain = 1f
+    private var level = 0.02f
+    fun process(x: FloatArray): FloatArray {
+        var e = 0f
+        for (v in x) e += v * v
+        val rms = kotlin.math.sqrt(e / maxOf(1, x.size))
+        // follow speech level quickly upward, slowly downward; ignore near-silence
+        if (rms > 0.002f) level = if (rms > level) 0.7f * level + 0.3f * rms else 0.995f * level + 0.005f * rms
+        val want = (0.08f / level).coerceIn(1f, maxGain)
+        gain = 0.95f * gain + 0.05f * want
+        return FloatArray(x.size) { (x[it] * gain).coerceIn(-1f, 1f) }
+    }
 }

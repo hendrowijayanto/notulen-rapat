@@ -162,7 +162,7 @@ class Transcriber(
                 progress("Mengubah suara menjadi teks (${i + 1}/${final.size})", 0.3f + 0.7f * i / final.size)
                 val samples = WavIO.read(audio, (p.start * SAMPLE_RATE).toLong(), (p.end * SAMPLE_RATE).toLong())
                 val stream = recognizer.createStream()
-                stream.acceptWaveform(samples, SAMPLE_RATE)
+                stream.acceptWaveform(if (st.boost) Gain.normalize(samples) else samples, SAMPLE_RATE)
                 recognizer.decode(stream)
                 val text = cleanTranscript(recognizer.getResult(stream).text, p.end - p.start)
                 stream.release()

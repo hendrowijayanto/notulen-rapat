@@ -733,6 +733,9 @@ fun SettingsScreen(onBack: () -> Unit) {
     var model by remember { mutableStateOf(st.whisperModel) }
     var lang by remember { mutableStateOf(st.language) }
     var live by remember { mutableStateOf(st.liveEnabled) }
+    var mic by remember { mutableStateOf(st.micMode) }
+    var boost by remember { mutableStateOf(st.boost) }
+    var vadT by remember { mutableFloatStateOf(st.vadThreshold) }
     var threshold by remember { mutableFloatStateOf(st.threshold) }
     var threads by remember { mutableFloatStateOf(st.threads.toFloat()) }
 
@@ -792,6 +795,44 @@ fun SettingsScreen(onBack: () -> Unit) {
                             fontSize = 12.sp, color = Color.Gray)
                     }
                     Switch(checked = live, onCheckedChange = { live = it; st.liveEnabled = it })
+                }
+
+                Spacer(Modifier.height(20.dp))
+                Text("Mode mikrofon", fontWeight = FontWeight.Bold)
+                listOf(
+                    "rapat" to ("Ruang rapat (disarankan)" to "Penguat otomatis + peredam bising, untuk HP di tengah meja."),
+                    "standar" to ("Standar" to "Mikrofon biasa. Coba jika mode ruang rapat terdengar terpotong."),
+                    "mentah" to ("Tanpa olahan" to "Suara asli tanpa olahan, cocok untuk mikrofon eksternal (USB-C)."),
+                ).forEach { (k, v) ->
+                    Row(Modifier.fillMaxWidth().clickable { mic = k; st.micMode = k }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = mic == k, onClick = { mic = k; st.micMode = k })
+                        Column {
+                            Text(v.first, fontSize = 14.sp)
+                            Text(v.second, fontSize = 12.sp, color = Color.Gray)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Perkuat suara pelan / jauh", fontWeight = FontWeight.Bold)
+                        Text("Menaikkan volume ucapan yang lirih sebelum diubah menjadi teks.", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    Switch(checked = boost, onCheckedChange = { boost = it; st.boost = it })
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text("Kepekaan menangkap suara", fontWeight = FontWeight.Bold)
+                Text("Geser ke kiri agar suara pelan/jauh tetap tertangkap. Geser ke kanan jika ruangan bising dan muncul teks aneh.",
+                    fontSize = 12.sp, color = Color.Gray)
+                Slider(value = vadT, onValueChange = { vadT = it }, valueRange = 0.2f..0.6f,
+                    onValueChangeFinished = { st.vadThreshold = vadT })
+                Row {
+                    Text("Sangat peka", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.weight(1f))
+                    Text("%.2f".format(vadT), fontSize = 11.sp)
+                    Text("Hanya suara jelas", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.weight(1f),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 }
 
                 Spacer(Modifier.height(20.dp))

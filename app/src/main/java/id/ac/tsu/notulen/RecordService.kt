@@ -87,13 +87,27 @@ class RecordService : Service() {
         Store.save(this, Meeting(id, title, System.currentTimeMillis(), 0.0, Status.RECORDING))
 
         val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val rec = try {
-            AudioRecord(
-                MediaRecorder.AudioSource.MIC, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf * 4, SAMPLE_RATE)
-            )
+        val mode = Settings(this).micMode
+        val source = when (mode) {
+            "rapat" -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            "mentah" -> MediaRecorder.AudioSource.UNPROCESSED
+            else -> MediaRecorder.AudioSource.MIC
+        }
+        fun open(src: Int) = try {
+            AudioRecord(src, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf * 4, SAMPLE_RATE))
+                .takeIf { it.state == AudioRecord.STATE_INITIALIZED }
         } catch (e: Exception) {
             null
+        }
+        val rec = open(source) ?: open(MediaRecorder.AudioSource.MIC)
+        val effects = ArrayList<android.media.audiofx.AudioEffect>()
+        if (rec != null && mode == "rapat") {
+            try {
+                if (android.media.audiofx.AutomaticGainControl.isAvailable())
+                    android.media.audiofx.AutomaticGainControl.create(rec.audioSessionId)?.let { it.enabled = true; effects += it }
+                if (android.media.audiofx.NoiseSuppressor.isAvailable())
+                    android.media.audiofx.NoiseSuppressor.create(rec.audioSessionId)?.let { it.enabled = true; effects += it }
+            } catch (_: Exception) {}
         }
         if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
             AppState.message.value = "Mikrofon tidak bisa dibuka. Pastikan izin mikrofon diberikan."
@@ -153,6 +167,7 @@ class RecordService : Service() {
                 }
             } finally {
                 try { rec.stop() } catch (_: Exception) {}
+                effects.forEach { try { it.release() } catch (_: Exception) {} }
                 rec.release()
                 out.flush(); out.close()
                 WavIO.fixHeader(file)

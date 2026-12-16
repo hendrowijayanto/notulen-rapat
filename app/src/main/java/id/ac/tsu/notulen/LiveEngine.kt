@@ -88,7 +88,7 @@ class LiveEngine(private val ctx: Context, private val meetingId: String) {
                 null, VadModelConfig(
                     sileroVadModelConfig = SileroVadModelConfig(
                         model = ModelManager.vad(ctx).absolutePath,
-                        threshold = 0.5f,
+                        threshold = st.vadThreshold,
                         minSilenceDuration = 0.6f,
                         minSpeechDuration = 0.3f,
                         windowSize = 512,
@@ -122,6 +122,7 @@ class LiveEngine(private val ctx: Context, private val meetingId: String) {
 
             // VAD works on 512-sample windows
             val window = 512
+            val agc = if (st.boost) SoftAgc() else null
             val pending = FloatArray(window)
             var filled = 0
             while (!failed) {
@@ -135,7 +136,7 @@ class LiveEngine(private val ctx: Context, private val meetingId: String) {
                     System.arraycopy(chunk, i, pending, filled, n)
                     filled += n; i += n
                     if (filled == window) {
-                        vad.acceptWaveform(pending.copyOf())
+                        vad.acceptWaveform(agc?.process(pending) ?: pending.copyOf())
                         filled = 0
                     }
                 }
@@ -143,7 +144,7 @@ class LiveEngine(private val ctx: Context, private val meetingId: String) {
                 drain(vad, asr, ex)
             }
             if (!failed) {
-                if (filled > 0) vad.acceptWaveform(pending.copyOf(filled))
+                if (filled > 0) vad.acceptWaveform(pending.copyOf(filled).let { agc?.process(it) ?: it })
                 vad.flush()
                 drain(vad, asr, ex)
                 publish()
@@ -168,7 +169,7 @@ class LiveEngine(private val ctx: Context, private val meetingId: String) {
             val spk = assignSpeaker(ex, samples, dur)
 
             val stream = asr.createStream()
-            stream.acceptWaveform(samples, SAMPLE_RATE)
+            stream.acceptWaveform(if (st.boost) Gain.normalize(samples) else samples, SAMPLE_RATE)
             asr.decode(stream)
             val text = cleanTranscript(asr.getResult(stream).text, dur)
             stream.release()
