@@ -51,8 +51,8 @@ class RecordService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> if (!running) begin(intent.getStringExtra(EXTRA_TITLE) ?: "Rapat")
-            ACTION_PAUSE -> { paused = true; AppState.recording.value = AppState.recording.value.copy(paused = true) }
-            ACTION_RESUME -> { paused = false; AppState.recording.value = AppState.recording.value.copy(paused = false) }
+            ACTION_PAUSE -> { paused = true; AppState.rec { it.copy(paused = true) } }
+            ACTION_RESUME -> { paused = false; AppState.rec { it.copy(paused = false) } }
             ACTION_STOP -> running = false
             else -> if (!running) stopSelf()
         }
@@ -61,7 +61,7 @@ class RecordService : Service() {
 
     private fun notification(text: String) = NotificationCompat.Builder(this, CH_RECORD)
         .setSmallIcon(R.drawable.ic_notif)
-        .setContentTitle("Merekam rapat")
+        .setContentTitle("NORA • Merekam rapat")
         .setContentText(text)
         .setOngoing(true)
         .setContentIntent(
@@ -105,7 +105,14 @@ class RecordService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "notulen:rekam").apply { acquire(6 * 60 * 60 * 1000L) }
 
         running = true; paused = false
-        AppState.recording.value = RecState(active = true, meetingId = id)
+        val settings = Settings(this)
+        val engine = if (settings.liveEnabled && ModelManager.allReady(this, settings.whisperModel)) {
+            LiveEngine(this, id).also { it.start() }
+        } else null
+        AppState.recording.value = RecState(
+            active = true, meetingId = id, live = engine != null,
+            liveNote = if (engine == null && settings.liveEnabled) "Model belum diunduh: teks diproses setelah rapat." else null
+        )
         val file = Store.audio(this, id)
 
         thread = Thread {
@@ -131,11 +138,12 @@ class RecordService : Service() {
                     if (!paused) {
                         out.write(bytes, 0, n * 2)
                         written += n
+                        if (engine != null) engine.feed(FloatArray(n) { buf[it] / 32768f })
                     }
                     val ms = written * 1000 / SAMPLE_RATE
-                    AppState.recording.value = AppState.recording.value.copy(
+                    AppState.rec { it.copy(
                         elapsedMs = ms, level = if (paused) 0f else level
-                    )
+                    ) }
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastNotif > 5000) {
                         lastNotif = now
@@ -148,7 +156,22 @@ class RecordService : Service() {
                 rec.release()
                 out.flush(); out.close()
                 WavIO.fixHeader(file)
-                Store.update(this, id) { it.copy(status = Status.RECORDED, durationSec = WavIO.durationSec(file)) }
+                val duration = WavIO.durationSec(file)
+                Store.update(this, id) { it.copy(status = Status.RECORDED, durationSec = duration) }
+                if (engine != null) {
+                    AppState.rec { it.copy(finishing = true, level = 0f) }
+                    val turns = engine.finish()
+                    if (!engine.failed) {
+                        Store.saveTurns(this, id, turns)
+                        Store.update(this, id) { it.copy(status = Status.DONE, live = true, speakers = emptyMap()) }
+                    } else if (duration > 1.0) {
+                        try {
+                            TaskService.process(this, id, -1)
+                        } catch (e: Exception) {
+                            AppState.message.value = "Silakan tekan \"Proses jadi teks\" untuk rapat ini."
+                        }
+                    }
+                }
                 AppState.recording.value = RecState(active = false, meetingId = id)
                 wakeLock?.let { if (it.isHeld) it.release() }
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

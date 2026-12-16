@@ -68,7 +68,7 @@ class TaskService : Service() {
         if (action == ACTION_CANCEL) { cancelled = true; return START_NOT_STICKY }
 
         ServiceCompat.startForeground(
-            this, NOTIF_ID, notification("Notulen Rapat", "Menyiapkan…", -1f),
+            this, NOTIF_ID, notification("NORA", "Menyiapkan…", -1f),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         )
         if (busy) {
@@ -112,7 +112,7 @@ class TaskService : Service() {
     private fun runDownload() {
         val key = Settings(this).whisperModel
         try {
-            ModelManager.downloadAll(this, key, { label, p -> report("download", null, "Mengunduh model", label, p) }) { cancelled }
+            ModelManager.downloadAll(this, key, { label, p -> report("download", null, "NORA • Mengunduh model", label, p) }) { cancelled }
             AppState.message.value = "Model siap. Aplikasi sekarang bisa bekerja tanpa internet."
         } catch (e: InterruptedException) {
             AppState.message.value = "Unduhan dibatalkan."
@@ -127,7 +127,7 @@ class TaskService : Service() {
         Store.update(this, id) { it.copy(status = Status.PROCESSING, error = null) }
         val t0 = SystemClock.elapsedRealtime()
         try {
-            val turns = Transcriber(this, n, { label, p -> report("process", id, "Memproses notulen", label, p) }) { cancelled }
+            val turns = Transcriber(this, n, { label, p -> report("process", id, "NORA • Memproses notulen", label, p) }) { cancelled }
                 .run(audio)
             Store.saveTurns(this, id, turns)
             Store.update(this, id) { it.copy(status = Status.DONE, error = null, speakers = emptyMap()) }

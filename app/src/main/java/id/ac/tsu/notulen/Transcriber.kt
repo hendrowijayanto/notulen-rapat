@@ -164,7 +164,7 @@ class Transcriber(
                 val stream = recognizer.createStream()
                 stream.acceptWaveform(samples, SAMPLE_RATE)
                 recognizer.decode(stream)
-                val text = cleanText(recognizer.getResult(stream).text, p.end - p.start)
+                val text = cleanTranscript(recognizer.getResult(stream).text, p.end - p.start)
                 stream.release()
                 if (text.isEmpty()) return@forEachIndexed
                 val last = turns.lastOrNull()
@@ -274,20 +274,21 @@ class Transcriber(
         return (a + bestI + win / 2).toDouble() / SAMPLE_RATE
     }
 
-    private val hallucinations = listOf(
-        "terima kasih telah menonton", "terima kasih sudah menonton", "terima kasih telah mendengarkan",
-        "jangan lupa like", "jangan lupa subscribe", "subtitle", "terjemahan oleh", "thanks for watching",
-        "selamat menonton", "music", "musik"
-    )
+}
 
-    private fun cleanText(raw: String, dur: Double): String {
-        var t = raw.trim()
-        if (t.isEmpty()) return ""
-        if (t.none { it.isLetterOrDigit() }) return ""
-        // collapse runaway repetitions ("ya ya ya ya ya ya ...")
-        t = t.replace(Regex("""(\b[\p{L}\p{N}']+\b)([\s,.]+\1\b){4,}""", RegexOption.IGNORE_CASE), "$1")
-        val norm = t.lowercase().trim(' ', '.', '!', ',', '[', ']', '(', ')')
-        if (dur < 4.0 && hallucinations.any { norm == it || (norm.contains(it) && norm.length < it.length + 8) }) return ""
-        return t
-    }
+private val hallucinations = listOf(
+    "terima kasih telah menonton", "terima kasih sudah menonton", "terima kasih telah mendengarkan",
+    "jangan lupa like", "jangan lupa subscribe", "subtitle", "terjemahan oleh", "thanks for watching",
+    "selamat menonton", "music", "musik"
+)
+
+fun cleanTranscript(raw: String, dur: Double): String {
+    var t = raw.trim()
+    if (t.isEmpty()) return ""
+    if (t.none { it.isLetterOrDigit() }) return ""
+    // collapse runaway repetitions ("ya ya ya ya ya ya ...")
+    t = t.replace(Regex("""(\b[\p{L}\p{N}']+\b)([\s,.]+\1\b){4,}""", RegexOption.IGNORE_CASE), "$1")
+    val norm = t.lowercase().trim(' ', '.', '!', ',', '[', ']', '(', ')')
+    if (dur < 4.0 && hallucinations.any { norm == it || (norm.contains(it) && norm.length < it.length + 8) }) return ""
+    return t
 }

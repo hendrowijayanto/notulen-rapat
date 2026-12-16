@@ -40,20 +40,23 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk out/NotulenRapat-v1.0.${{ github.run_number }}.apk
+          cp app/build/outputs/apk/release/app-release.apk out/NORA.apk
+          cp app/build/outputs/apk/release/app-release.apk out/NORA-v1.0.${{ github.run_number }}.apk
           ls -lh out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: NotulenRapat-apk
+          name: NORA-apk
           path: out/*.apk
 
       - name: Publish as GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Notulen Rapat v1.0.${{ github.run_number }}
+          make_latest: true
+          name: NORA v1.0.${{ github.run_number }}
           files: out/*.apk
           body: |
-            APK aplikasi Notulen Rapat (offline speech-to-text dengan pemisahan pembicara).
-            Unduh file .apk di bawah, lalu pasang di HP Android (izinkan "Instal dari sumber tidak dikenal").
+            NORA — Notulen Rapat Otomatis, karya Hendro Wijayanto (Instagram @hendro_wijayanto).
+            Unduh NORA.apk di bawah, lalu pasang di HP Android (izinkan "Instal dari sumber tidak dikenal").
+

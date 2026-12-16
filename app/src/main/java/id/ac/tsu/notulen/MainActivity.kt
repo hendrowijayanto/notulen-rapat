@@ -123,6 +123,8 @@ fun HomeScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
     val task by AppState.task.collectAsState()
     val meetings = remember(version) { Store.list(ctx) }
     var askTitle by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
+    if (showAbout) AboutDialog { showAbout = false }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.RECORD_AUDIO] == true) askTitle = true
@@ -140,8 +142,16 @@ fun HomeScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Notulen Rapat", fontWeight = FontWeight.Bold) },
-                actions = { IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Pengaturan") } },
+                title = {
+                    Column {
+                        Text("NORA", fontWeight = FontWeight.Bold)
+                        Text("Notulen Rapat Otomatis", fontSize = 11.sp, color = Color.White.copy(alpha = 0.8f))
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showAbout = true }) { Icon(Icons.Filled.Info, "Tentang") }
+                    IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Pengaturan") }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Primary, titleContentColor = Color.White, actionIconContentColor = Color.White
                 )
@@ -275,42 +285,89 @@ fun TaskBanner(t: TaskState) {
 @Composable
 fun RecordingScreen(rec: RecState) {
     val ctx = LocalContext.current
-    Column(
-        Modifier.fillMaxSize().background(Primary).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
-    ) {
-        Text(if (rec.paused) "DIJEDA" else "● MEREKAM", color = if (rec.paused) Color.White else Color(0xFFFF8A80),
-            fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-        Spacer(Modifier.height(16.dp))
-        Text(fmtTime(rec.elapsedMs / 1000.0), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Light)
-        Spacer(Modifier.height(32.dp))
-        // level meter
-        val bars = 24
-        Row(Modifier.height(60.dp), verticalAlignment = Alignment.CenterVertically) {
-            repeat(bars) { i ->
-                val center = 1f - kotlin.math.abs(i - bars / 2f) / (bars / 2f)
-                val h = (8 + 52 * rec.level * (0.4f + 0.6f * center)).dp
-                Box(Modifier.padding(horizontal = 2.dp).width(6.dp).height(h).clip(RoundedCornerShape(3.dp))
-                    .background(Color.White.copy(alpha = 0.8f)))
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(rec.liveTurns.size, rec.liveTurns.lastOrNull()?.text?.length) {
+        if (rec.liveTurns.isNotEmpty()) listState.animateScrollToItem(rec.liveTurns.size - 1)
+    }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // ---- header: status, timer, level meter
+        Column(
+            Modifier.fillMaxWidth().background(Primary).padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                when {
+                    rec.finishing -> "MENYELESAIKAN TRANSKRIPSI…"
+                    rec.paused -> "DIJEDA"
+                    else -> "● MEREKAM"
+                },
+                color = if (rec.paused || rec.finishing) Color.White else Color(0xFFFF8A80),
+                fontWeight = FontWeight.Bold, letterSpacing = 2.sp, fontSize = 13.sp
+            )
+            Text(fmtTime(rec.elapsedMs / 1000.0), color = Color.White, fontSize = 44.sp, fontWeight = FontWeight.Light)
+            val bars = 24
+            Row(Modifier.height(34.dp), verticalAlignment = Alignment.CenterVertically) {
+                repeat(bars) { i ->
+                    val center = 1f - kotlin.math.abs(i - bars / 2f) / (bars / 2f)
+                    val h = (4 + 30 * rec.level * (0.4f + 0.6f * center)).dp
+                    Box(Modifier.padding(horizontal = 2.dp).width(5.dp).height(h).clip(RoundedCornerShape(3.dp))
+                        .background(Color.White.copy(alpha = 0.8f)))
+                }
+            }
+            val info = when {
+                rec.liveNote != null -> rec.liveNote
+                rec.live && rec.liveLagSec > 8 -> "Teks tertinggal ±${rec.liveLagSec.toInt()} detik dari suara"
+                rec.live -> "Transkripsi langsung aktif"
+                else -> null
+            }
+            if (info != null) Text(info, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+
+        // ---- live transcript
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (rec.liveTurns.isEmpty()) {
+                Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.RecordVoiceOver, null, Modifier.size(56.dp), tint = Color.LightGray)
+                    Text(
+                        if (rec.live) "Teks akan muncul beberapa detik setelah pembicara selesai berbicara."
+                        else "Perekaman tetap berjalan walau layar dimatikan.",
+                        color = Color.Gray, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+            } else {
+                LazyColumn(state = listState, contentPadding = PaddingValues(10.dp, 8.dp, 10.dp, 16.dp)) {
+                    items(rec.liveTurns) { t ->
+                        TurnRow(t, "Pembicara ${t.speaker + 1}", isPlaying = false, onPlay = null, onEdit = {}, onSpeaker = {})
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(48.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalIconButton(
-                onClick = { RecordService.send(ctx, if (rec.paused) RecordService.ACTION_RESUME else RecordService.ACTION_PAUSE) },
-                modifier = Modifier.size(64.dp)
-            ) { Icon(if (rec.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, "Jeda", Modifier.size(32.dp)) }
-            FilledIconButton(
-                onClick = { RecordService.send(ctx, RecordService.ACTION_STOP) },
-                modifier = Modifier.size(84.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFFD32F2F))
-            ) { Icon(Icons.Filled.Stop, "Berhenti", Modifier.size(44.dp), tint = Color.White) }
+
+        // ---- controls
+        if (rec.finishing) {
+            Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(12.dp))
+                Text("Menyelesaikan kalimat terakhir…")
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalIconButton(
+                    onClick = { RecordService.send(ctx, if (rec.paused) RecordService.ACTION_RESUME else RecordService.ACTION_PAUSE) },
+                    modifier = Modifier.size(60.dp)
+                ) { Icon(if (rec.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, "Jeda", Modifier.size(30.dp)) }
+                FilledIconButton(
+                    onClick = { RecordService.send(ctx, RecordService.ACTION_STOP) },
+                    modifier = Modifier.size(76.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFFD32F2F))
+                ) { Icon(Icons.Filled.Stop, "Berhenti", Modifier.size(40.dp), tint = Color.White) }
+            }
         }
-        Spacer(Modifier.height(32.dp))
-        Text(
-            "Perekaman tetap berjalan walau layar dimatikan.\nTekan tombol merah untuk selesai.",
-            color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center
-        )
     }
 }
 
@@ -444,6 +501,20 @@ fun DetailScreen(id: String, onBack: () -> Unit, onSettings: () -> Unit) {
                 Status.PROCESSING -> if (task == null) Text("Menunggu proses…", Modifier.padding(16.dp))
             }
 
+            if (meeting.status == Status.DONE && meeting.live && task == null) {
+                Card(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Ini hasil transkripsi langsung. Untuk pemisahan pembicara yang lebih rapi, proses ulang rekamannya.",
+                            fontSize = 12.sp, modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { askProcess = true }) { Text("Proses ulang") }
+                    }
+                }
+            }
             if (meeting.status == Status.DONE) {
                 val speakerIds = turns.map { it.speaker }.distinct().sorted()
                 if (speakerIds.isNotEmpty()) {
@@ -624,7 +695,7 @@ fun Avatar(speaker: Int, size: Int) {
 }
 
 @Composable
-fun TurnRow(t: Turn, name: String, isPlaying: Boolean, onPlay: () -> Unit, onEdit: () -> Unit, onSpeaker: () -> Unit) {
+fun TurnRow(t: Turn, name: String, isPlaying: Boolean, onPlay: (() -> Unit)?, onEdit: () -> Unit, onSpeaker: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.clickable { onSpeaker() }) { Avatar(t.speaker, 40) }
         Spacer(Modifier.width(10.dp))
@@ -635,7 +706,7 @@ fun TurnRow(t: Turn, name: String, isPlaying: Boolean, onPlay: () -> Unit, onEdi
                 Spacer(Modifier.width(8.dp))
                 Text(fmtTime(t.start), fontSize = 11.sp, color = Color.Gray)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onPlay, modifier = Modifier.size(30.dp)) {
+                if (onPlay != null) IconButton(onClick = onPlay, modifier = Modifier.size(30.dp)) {
                     Icon(if (isPlaying) Icons.Filled.StopCircle else Icons.Filled.PlayCircle, "Putar",
                         tint = speakerColor(t.speaker))
                 }
@@ -661,6 +732,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val task by AppState.task.collectAsState()
     var model by remember { mutableStateOf(st.whisperModel) }
     var lang by remember { mutableStateOf(st.language) }
+    var live by remember { mutableStateOf(st.liveEnabled) }
     var threshold by remember { mutableFloatStateOf(st.threshold) }
     var threads by remember { mutableFloatStateOf(st.threads.toFloat()) }
 
@@ -713,6 +785,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Text("Gunakan Wi-Fi. Setelah diunduh, aplikasi berjalan sepenuhnya offline.", fontSize = 12.sp, color = Color.Gray)
 
                 Spacer(Modifier.height(20.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Transkripsi langsung saat merekam", fontWeight = FontWeight.Bold)
+                        Text("Teks muncul selama rapat berlangsung. Paling lancar dengan model Tiny atau Base.",
+                            fontSize = 12.sp, color = Color.Gray)
+                    }
+                    Switch(checked = live, onCheckedChange = { live = it; st.liveEnabled = it })
+                }
+
+                Spacer(Modifier.height(20.dp))
                 Text("Bahasa rapat", fontWeight = FontWeight.Bold)
                 Row {
                     listOf("id" to "Indonesia", "en" to "Inggris", "" to "Otomatis").forEach { (k, v) ->
@@ -743,9 +825,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Text("Lebih banyak = lebih cepat, tetapi HP lebih panas dan boros baterai.", fontSize = 12.sp, color = Color.Gray)
 
                 Spacer(Modifier.height(24.dp))
-                Text("Notulen Rapat v${BuildConfig.VERSION_NAME} • Sekolah Vokasi Universitas Tiga Serangkai",
-                    fontSize = 11.sp, color = Color.Gray)
-                Text("Mesin suara: sherpa-onnx (Whisper + pyannote), diproses offline di perangkat.", fontSize = 11.sp, color = Color.Gray)
+                AboutCard()
             }
         }
     }
@@ -766,7 +846,7 @@ fun exportText(m: Meeting, turns: List<Turn>): String {
         sb.appendLine("[${fmtTime(t.start)}] ${m.speakerName(t.speaker)}:")
         sb.appendLine(t.text).appendLine()
     }
-    sb.appendLine("-- Dibuat otomatis dengan aplikasi Notulen Rapat; mohon diperiksa kembali.")
+    sb.appendLine("-- Dibuat otomatis dengan NORA (Notulen Rapat Otomatis) karya Hendro Wijayanto; mohon diperiksa kembali.")
     return sb.toString()
 }
 
@@ -793,4 +873,68 @@ fun shareAudio(ctx: Context, m: Meeting) {
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     ctx.startActivity(Intent.createChooser(i, "Bagikan rekaman"))
+}
+
+// ============================================================ About
+
+const val CREATOR = "Hendro Wijayanto"
+const val INSTAGRAM = "hendro_wijayanto"
+
+fun openInstagram(ctx: Context) {
+    val app = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("http://instagram.com/_u/$INSTAGRAM"))
+        .setPackage("com.instagram.android")
+    try {
+        ctx.startActivity(app)
+    } catch (e: Exception) {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.instagram.com/$INSTAGRAM/")))
+    }
+}
+
+@Composable
+fun AboutContent() {
+    val ctx = LocalContext.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.size(64.dp).clip(CircleShape).background(Primary), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.RecordVoiceOver, null, tint = Color.White, modifier = Modifier.size(36.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("NORA", fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Primary)
+        Text("Notulen Rapat Otomatis", fontSize = 13.sp, color = Color.Gray)
+        Text("Versi ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = Color.Gray)
+        Spacer(Modifier.height(14.dp))
+        Text("Dibuat oleh", fontSize = 12.sp, color = Color.Gray)
+        Text(CREATOR, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(onClick = { openInstagram(ctx) }) {
+            Icon(Icons.Filled.PhotoCamera, null, tint = Color(0xFFC13584))
+            Spacer(Modifier.width(8.dp))
+            Text("@$INSTAGRAM", color = Color(0xFFC13584))
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Rekam rapat, ubah suara menjadi teks, dan pisahkan setiap pembicara secara otomatis. " +
+                "Semua diproses offline di HP; rekaman tidak dikirim ke internet.",
+            fontSize = 12.sp, color = Color.Gray, textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        Spacer(Modifier.height(6.dp))
+        Text("Mesin suara: sherpa-onnx (Whisper, pyannote, Silero VAD)", fontSize = 11.sp, color = Color.LightGray)
+    }
+}
+
+@Composable
+fun AboutDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = { AboutContent() },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } }
+    )
+}
+
+@Composable
+fun AboutCard() {
+    Text("Tentang aplikasi", fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(6.dp))
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Box(Modifier.padding(16.dp)) { AboutContent() }
+    }
 }

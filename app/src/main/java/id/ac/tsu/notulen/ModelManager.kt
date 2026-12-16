@@ -31,11 +31,12 @@ object ModelManager {
 
     fun segmentation(ctx: Context) = File(diarDir(ctx), "segmentation.onnx")
     fun embedding(ctx: Context) = File(diarDir(ctx), "embedding.onnx")
+    fun vad(ctx: Context) = File(diarDir(ctx), "silero_vad.onnx")
     fun encoder(ctx: Context, key: String) = File(whisperDir(ctx, key), "encoder.int8.onnx")
     fun decoder(ctx: Context, key: String) = File(whisperDir(ctx, key), "decoder.int8.onnx")
     fun tokens(ctx: Context, key: String) = File(whisperDir(ctx, key), "tokens.txt")
 
-    fun diarReady(ctx: Context) = segmentation(ctx).length() > 0 && embedding(ctx).length() > 0
+    fun diarReady(ctx: Context) = segmentation(ctx).length() > 0 && embedding(ctx).length() > 0 && vad(ctx).length() > 0
     fun whisperReady(ctx: Context, key: String) =
         encoder(ctx, key).length() > 0 && decoder(ctx, key).length() > 0 && tokens(ctx, key).length() > 0
 
@@ -62,6 +63,13 @@ object ModelManager {
                 embedding(ctx), { p -> progress("Mengunduh model pengenal suara (2/3)", p) }, cancelled
             )
         }
+        if (vad(ctx).length() == 0L) {
+            progress("Mengunduh model pendeteksi suara", 0f)
+            downloadFile(
+                "$BASE/asr-models/silero_vad.onnx", vad(ctx),
+                { p -> progress("Mengunduh model pendeteksi suara", p) }, cancelled
+            )
+        }
         if (!whisperReady(ctx, key)) {
             val label = "Mengunduh model Whisper $key (3/3)"
             progress(label, 0f)
@@ -85,7 +93,7 @@ object ModelManager {
             c.instanceFollowRedirects = false
             c.connectTimeout = 30_000
             c.readTimeout = 60_000
-            c.setRequestProperty("User-Agent", "NotulenRapat/1.0")
+            c.setRequestProperty("User-Agent", "NORA/1.0")
             val code = c.responseCode
             if (code in 300..399) {
                 val loc = c.getHeaderField("Location") ?: throw IllegalStateException("Redirect tanpa lokasi")

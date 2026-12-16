@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -48,6 +49,7 @@ data class Meeting(
     val status: String,
     val error: String? = null,
     val speakers: Map<Int, String> = emptyMap(),
+    val live: Boolean = false,
 ) {
     fun speakerName(i: Int): String = speakers[i] ?: "Pembicara ${i + 1}"
 
@@ -55,6 +57,7 @@ data class Meeting(
         put("id", id); put("title", title); put("createdAt", createdAt)
         put("durationSec", durationSec); put("status", status)
         put("error", error ?: JSONObject.NULL)
+        put("live", live)
         put("speakers", JSONObject().apply { speakers.forEach { (k, v) -> put(k.toString(), v) } })
     }
 
@@ -70,6 +73,7 @@ data class Meeting(
                 status = o.optString("status", Status.RECORDED),
                 error = if (o.isNull("error")) null else o.optString("error"),
                 speakers = sp,
+                live = o.optBoolean("live", false),
             )
         }
     }
@@ -183,6 +187,11 @@ class Settings(ctx: Context) {
         get() = p.getFloat("threshold", 0.5f)
         set(v) = p.edit().putFloat("threshold", v).apply()
 
+    /** transcribe while recording */
+    var liveEnabled: Boolean
+        get() = p.getBoolean("live", true)
+        set(v) = p.edit().putBoolean("live", v).apply()
+
     var threads: Int
         get() = p.getInt("threads", Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
         set(v) = p.edit().putInt("threads", v).apply()
@@ -196,6 +205,11 @@ data class RecState(
     val meetingId: String? = null,
     val elapsedMs: Long = 0,
     val level: Float = 0f,
+    val finishing: Boolean = false,
+    val live: Boolean = false,         // live transcription running
+    val liveLagSec: Double = 0.0,      // how far the live text is behind the audio
+    val liveNote: String? = null,
+    val liveTurns: List<Turn> = emptyList(),
 )
 
 data class TaskState(
@@ -210,6 +224,7 @@ object AppState {
     val task = MutableStateFlow<TaskState?>(null)
     val message = MutableStateFlow<String?>(null)
     val version = MutableStateFlow(0)
+    fun rec(change: (RecState) -> RecState) = recording.update(change)
     fun bump() {
         version.value = version.value + 1
     }
